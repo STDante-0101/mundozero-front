@@ -76,11 +76,69 @@ describe('ponte VOID <-> Mundo Zero', () => {
     });
 
     it('void:entrar manda só o código de 6 dígitos', async () => {
-        const { doVoid, enviadas, deps } = montar();
+        const { doVoid, enviadas } = montar();
         doVoid({ tipo: 'void:entrar' });
         await flush();
-        expect(deps.sair).not.toHaveBeenCalled();
         expect(enviadas().at(-1)).toEqual({ tipo: 'mz:codigo', code: '123456' });
+    });
+
+    // VOID PLANO-106 (a2, Etapa10/072; o BUG-069 do VOID): a credencial GUARDADA sai SEMPRE antes do login novo — mesmo
+    // "não logado", a aba pode ter um token velho guardado, e a conferência dele (o 401) apagava o login novo.
+    it('void:entrar NÃO logado também limpa a credencial guardada antes de pedir o código', async () => {
+        const ordem = [];
+        const { doVoid, deps } = montar({
+            deps: {
+                sair: vi.fn(async () => { ordem.push('sair'); }),
+                iniciarQuickConnect: vi.fn(async () => {
+                    ordem.push('iniciar');
+                    return { codigo: '654321', segredo: SEGREDO };
+                })
+            }
+        });
+        doVoid({ tipo: 'void:entrar' });
+        await flush();
+        expect(deps.sair).toHaveBeenCalledTimes(1);
+        expect(ordem).toEqual(['sair', 'iniciar']);
+    });
+
+    it('void:entrar segue para o código mesmo se limpar a credencial falhar', async () => {
+        const falha = vi.fn(async () => {
+            throw new Error('rede');
+        });
+        const { doVoid, enviadas } = montar({ deps: { sair: falha } });
+        doVoid({ tipo: 'void:entrar' });
+        await flush();
+        expect(enviadas().at(-1)).toEqual({ tipo: 'mz:codigo', code: '123456' });
+    });
+
+    // VOID PLANO-106 (a1): com `sessaoPronta`, a ponte só fala DEPOIS de a aba conferir a sessão guardada — quem já entrou
+    // é REAPROVEITADO (logado=true, nenhum login novo); antes, o 1º mz:ola saía "não logado" no meio da conferência.
+    it('com sessaoPronta, o mz:ola só sai depois da conferência e já com a sessão restaurada', async () => {
+        let liberar;
+        let logado = false;
+        const { enviadas, doVoid, deps } = montar({
+            deps: {
+                sessaoPronta: () => new Promise(r => { liberar = r; }),
+                estado: () => ({ logado, usuarioId: logado ? 'id-guardado' : null })
+            }
+        });
+        doVoid({ tipo: 'void:ola' });
+        doVoid({ tipo: 'void:entrar' });
+        await flush();
+        expect(enviadas()).toHaveLength(0);
+        expect(deps.iniciarQuickConnect).not.toHaveBeenCalled();
+        logado = true; // a conferência terminou: a sessão guardada valeu
+        liberar();
+        await flush();
+        const olas = enviadas().filter(m => m.tipo === 'mz:ola');
+        expect(olas.length).toBeGreaterThanOrEqual(1);
+        expect(olas.every(m => m.logado === true && m.usuarioId === 'id-guardado')).toBe(true);
+    });
+
+    it('com sessaoPronta que falha, a ponte fala assim mesmo (não fica muda)', async () => {
+        const { enviadas } = montar({ deps: { sessaoPronta: () => Promise.reject(new Error('x')) } });
+        await flush();
+        expect(enviadas()[0]).toMatchObject({ tipo: 'mz:ola', versao: VERSAO_PONTE });
     });
 
     it('void:entrar logado com outra conta sai antes de pedir o código', async () => {

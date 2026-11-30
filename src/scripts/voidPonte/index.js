@@ -138,9 +138,25 @@ function adaptadorPlayer() {
     };
 }
 
+// VOID PLANO-106 (a1, Etapa10/072): a ConnectionRequired põe `firstConnection = true` depois do connect() — que, com um
+// token guardado, já fez a conferência dele (o GET /System/Info do validateAuthentication). Esperar por isso antes de
+// falar com o VOID = reaproveitar a sessão boa e nunca deixar a conferência em voo apagar um login novo (o BUG-069).
+const PRAZO_SESSAO_MS = 3000;
+function sessaoConferida() {
+    return new Promise((resolve) => {
+        const ate = Date.now() + PRAZO_SESSAO_MS;
+        const olhar = () => {
+            if (ServerConnections.firstConnection === true || Date.now() >= ate) resolve();
+            else setTimeout(olhar, 100);
+        };
+        olhar();
+    });
+}
+
 export function iniciarPonteVoid() {
     return criarPonte({
         janela: window,
+        sessaoPronta: sessaoConferida,
         estado: () => {
             const api = apiClient();
             const usuarioId = api?.getCurrentUserId() || null;

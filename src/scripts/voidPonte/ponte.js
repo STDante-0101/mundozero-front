@@ -22,6 +22,8 @@ const VALIDADE_CODIGO_MS = 10 * 60 * 1000;
  * @param {(segredo: string) => Promise<string>} deps.concluirLogin - devolve o id do usuário
  * @param {() => Promise<void>} deps.sair
  * @param {() => number} [deps.agora]
+ * @param {() => Promise<void>} [deps.sessaoPronta] - VOID PLANO-106 (a1): resolve quando a aba terminou de conferir a
+ *   sessão guardada; a ponte só fala (mz:ola, void:entrar) depois dela. Sem ela, fala na hora (como antes).
  * @param {(enviar: Function) => {receber: (m: object) => boolean}} [deps.criarExtra] - versão 2: o controle do player
  * @returns {{aoMensagem: Function, desligar: Function}|null} null fora de iframe
  */
@@ -33,6 +35,7 @@ export function criarPonte({
     consultarQuickConnect,
     concluirLogin,
     sair,
+    sessaoPronta = null,
     agora = () => Date.now(),
     criarExtra = null
 }) {
@@ -50,6 +53,11 @@ export function criarPonte({
 
     const extra = criarExtra ? criarExtra(enviar) : null;
 
+    // VOID PLANO-106 (a1, Etapa10/072): falar antes de a conferência da sessão guardada terminar fazia o VOID pedir um
+    // login novo, que derrubava o token guardado; a conferência em voo voltava 401 e apagava o login novo (o BUG-069).
+    const pronta = sessaoPronta ? Promise.resolve().then(sessaoPronta).catch(() => undefined) : null;
+    const depois = (f) => (pronta ? pronta.then(f) : f());
+
     function ola() {
         const e = estado();
         enviar('mz:ola', {
@@ -66,9 +74,12 @@ export function criarPonte({
         entrando = true;
         pendente = null;
         try {
-            // 1 origem = 1 sessão: logado com outra conta, sai antes
-            if (estado().logado) {
+            // 1 origem = 1 sessão: sai antes — SEMPRE (VOID PLANO-106, a2): mesmo "não logado" pode haver um token
+            // velho guardado; falhar em limpar não impede o login
+            try {
                 await sair();
+            } catch {
+                // segue para o código
             }
             const { codigo, segredo } = await iniciarQuickConnect();
             if (!/^\d{6}$/.test(String(codigo)) || !segredo) {
@@ -113,10 +124,10 @@ export function criarPonte({
         }
         switch (m.tipo) {
             case 'void:ola':
-                ola();
+                depois(ola);
                 break;
             case 'void:entrar':
-                entrar();
+                depois(entrar);
                 break;
             case 'void:autorizado':
                 autorizado();
@@ -134,7 +145,7 @@ export function criarPonte({
     janela.addEventListener('message', aoMensagem);
     // avisa que chegou (o VOID também pergunta com void:ola, para o caso de
     // esta mensagem sair antes de o VOID estar ouvindo)
-    ola();
+    depois(ola);
 
     return {
         aoMensagem,
