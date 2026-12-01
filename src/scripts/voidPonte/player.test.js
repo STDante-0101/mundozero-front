@@ -37,6 +37,7 @@ function montar() {
         pausar: vi.fn(() => pm.pause()),
         pularMs: vi.fn((ms) => pm.seekMs(ms)),
         velocidade: vi.fn((t) => { s.taxa = t; }),
+        faixas: vi.fn(),
         instalarFunil: vi.fn((f) => { intercepta = f; }),
         ouvir: vi.fn((f) => { aoEvento = f; }),
         marcar: vi.fn((...a) => marcas.push(a))
@@ -97,8 +98,8 @@ describe('ponte v2 — controle do player', () => {
     it('void:carregar abre o filme na posição, pausado espera tocar e pausa; mz:pronto quando chega', () => {
         const t = montar();
         t.p.receber({ tipo: 'void:modo', modo: 'convidado', dona: 'Arthas' });
-        t.p.receber({ tipo: 'void:carregar', filmeId: FILME.toUpperCase(), posicaoMs: 60000, pausado: true, legenda: 3 });
-        expect(t.player.carregar).toHaveBeenCalledWith(FILME, 60000); // id normalizado; legenda ignorada
+        t.p.receber({ tipo: 'void:carregar', filmeId: FILME.toUpperCase(), posicaoMs: 60000, pausado: true });
+        expect(t.player.carregar).toHaveBeenCalledWith(FILME, 60000); // id normalizado; sem faixas = como sempre (o filme da sala)
         expect(t.enviadas('mz:pronto')).toHaveLength(0); // ainda carregando
         t.s.carregando = false;
         t.evento('playbackstart');
@@ -129,6 +130,39 @@ describe('ponte v2 — controle do player', () => {
         expect(t.player.carregar).not.toHaveBeenCalled();
         expect(t.s.posicaoMs).toBe(90000);
         expect(t.enviadas('mz:pronto')).toEqual([{ filmeId: FILME, posicaoMs: 90000 }]);
+    });
+
+    // VOID PLANO-112 (Etapa10/079; a PROP-083 Q-4/Q-5 — a D-R mudou: o VOID manda o padrão do canal e a escolha da pessoa)
+    it('void:carregar com audio e legenda passa os índices ao player (a TV do VOID)', () => {
+        const t = montar();
+        t.p.receber({ tipo: 'void:modo', modo: 'convidado', dona: 'a TV' });
+        t.p.receber({ tipo: 'void:carregar', filmeId: FILME, posicaoMs: 60000, pausado: false, audio: 2, legenda: 5 });
+        expect(t.player.carregar).toHaveBeenCalledWith(FILME, 60000, { audio: 2, legenda: 5 });
+        t.player.carregar.mockClear();
+        Object.assign(t.s, { filmeId: null });
+        t.p.receber({ tipo: 'void:carregar', filmeId: FILME, posicaoMs: 0, pausado: false, legenda: -1 }); // −1 = desligada
+        expect(t.player.carregar).toHaveBeenCalledWith(FILME, 0, { legenda: -1 });
+    });
+
+    it('o MESMO filme com faixas novas: troca as faixas sem recarregar (o mesmo ponto)', () => {
+        const t = montar();
+        t.p.receber({ tipo: 'void:modo', modo: 'convidado', dona: 'a TV' });
+        Object.assign(t.s, { filmeId: FILME, posicaoMs: 1000 });
+        t.p.receber({ tipo: 'void:carregar', filmeId: FILME, posicaoMs: 90000, pausado: false, audio: 1, legenda: -1 });
+        expect(t.player.carregar).not.toHaveBeenCalled();
+        expect(t.player.faixas).toHaveBeenCalledWith({ audio: 1, legenda: -1 });
+        expect(t.s.posicaoMs).toBe(90000);
+    });
+
+    it('índices fora do formato são ignorados (carrega como sempre)', () => {
+        const t = montar();
+        t.p.receber({ tipo: 'void:modo', modo: 'convidado' });
+        t.p.receber({ tipo: 'void:carregar', filmeId: FILME, posicaoMs: 0, pausado: false, audio: -1, legenda: 'x' });
+        expect(t.player.carregar).toHaveBeenCalledWith(FILME, 0);
+        t.player.carregar.mockClear(); Object.assign(t.s, { filmeId: null });
+        t.p.receber({ tipo: 'void:carregar', filmeId: FILME, posicaoMs: 0, pausado: false, audio: 1.5, legenda: -2 });
+        expect(t.player.carregar).toHaveBeenCalledWith(FILME, 0);
+        expect(t.player.faixas).not.toHaveBeenCalled();
     });
 
     it('void:tocar / pausar / pular / velocidade mexem no player (com tolerâncias)', () => {

@@ -51,7 +51,8 @@ const normalizarId = (v) => (typeof v === 'string' ? v.replace(/-/g, '').trim().
  * @param {(tipo: string, dados: object) => void} d.enviar - postMessage ao VOID (origem fixa, em ponte.js)
  * @param {object} d.player - adaptador do jellyfin-web (index.js):
  *   estado() → { filmeId, posicaoMs, duracaoMs, pausado, carregando, taxa } | null (nada tocando)
- *   carregar(filmeId, posicaoMs), tocar(), pausar(), pularMs(ms), velocidade(taxa)
+ *   carregar(filmeId, posicaoMs, [faixas]), tocar(), pausar(), pularMs(ms), velocidade(taxa)
+ *   faixas({ audio?, legenda? }) — VOID PLANO-112: troca o áudio/a legenda do filme que já toca
  *   instalarFunil(intercepta) — embrulha os métodos do playbackManager uma vez;
  *     intercepta(nome, args) → false = não executa
  *   ouvir(aoEvento) — aoEvento(nome) para 'playbackstart' | 'playbackstop' |
@@ -205,19 +206,31 @@ export function criarPontePlayer({
         contarEstado();
     }
 
+    // VOID PLANO-112 (Etapa10/079; a PROP-083 Q-4/Q-5): o áudio e a legenda que o VOID escolheu (a TV) — os índices do
+    // Jellyfin, OPCIONAIS: audio inteiro >= 0, legenda inteiro >= -1 (-1 = desligada). Fora do formato = ignorado; sem
+    // eles = como sempre (o filme da sala não manda).
+    function faixasDe(m) {
+        const f = {};
+        if (Number.isInteger(m.audio) && m.audio >= 0) f.audio = m.audio;
+        if (Number.isInteger(m.legenda) && m.legenda >= -1) f.legenda = m.legenda;
+        return Object.keys(f).length ? f : null;
+    }
+
     function aoCarregar(m) {
         const filmeId = normalizarId(m.filmeId);
         if (!ID_FILME.test(filmeId) || !ehPosicao(m.posicaoMs) || typeof m.pausado !== 'boolean') return;
         const e = ler();
+        const faixas = faixasDe(m);
         pendente = { filmeId, alvoMs: m.posicaoMs };
         if (e.filmeId === filmeId && e.estado !== 'parado') {
-            // já está nesse filme: só posiciona (não recarrega)
+            // já está nesse filme: só posiciona (não recarrega); faixas novas = troca na hora (o mesmo ponto)
+            if (faixas) comoPonte(() => player.faixas?.(faixas));
             comoPonte(() => player.pularMs(m.posicaoMs));
             comoPonte(() => (m.pausado ? player.pausar() : player.tocar()));
         } else {
             inicioEsperado = filmeId;
             pausarAoTocar = m.pausado ? filmeId : null;
-            comoPonte(() => player.carregar(filmeId, m.posicaoMs));
+            comoPonte(() => (faixas ? player.carregar(filmeId, m.posicaoMs, faixas) : player.carregar(filmeId, m.posicaoMs)));
         }
         contarEstado();
     }

@@ -94,12 +94,22 @@ function adaptadorPlayer() {
                 taxa: player.getPlaybackRate?.() ?? 1
             };
         },
-        carregar(filmeId, posicaoMs) {
-            return playbackManager.play({
+        // VOID PLANO-112 (Etapa10/079; a PROP-083): + o áudio e a legenda escolhidos pelo VOID (os índices; -1 = sem legenda)
+        carregar(filmeId, posicaoMs, faixas) {
+            const opcoes = {
                 ids: [filmeId],
                 serverId: apiClient()?.serverId(),
                 startPositionTicks: Math.round(posicaoMs * 10000)
-            });
+            };
+            if (faixas && Number.isInteger(faixas.audio)) opcoes.audioStreamIndex = faixas.audio;
+            if (faixas && Number.isInteger(faixas.legenda)) opcoes.subtitleStreamIndex = faixas.legenda;
+            return playbackManager.play(opcoes);
+        },
+        faixas(f) {
+            const p = playbackManager.getCurrentPlayer();
+            if (!p) return;
+            if (Number.isInteger(f?.audio)) playbackManager.setAudioStreamIndex(f.audio, p);
+            if (Number.isInteger(f?.legenda)) playbackManager.setSubtitleStreamIndex(f.legenda, p);
         },
         tocar: () => playbackManager.unpause(),
         pausar: () => playbackManager.pause(),
