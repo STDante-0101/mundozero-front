@@ -472,6 +472,11 @@ async function getPlaybackInfo(player, apiClient, item, deviceProfile, mediaSour
     if (options.allowAudioStreamCopy != null) {
         query.AllowAudioStreamCopy = options.allowAudioStreamCopy;
     }
+    // VOID (BUG-072): o som copiado junto da imagem convertida sai começando antes dela quando o filme abre no meio, e o
+    // player espera para sempre. Só vale para a conversão; o filme que toca direto não usa isto.
+    if (item.MediaType === 'Video') {
+        query.AllowAudioStreamCopy = false;
+    }
     if (mediaSourceId) {
         query.MediaSourceId = mediaSourceId;
     }
